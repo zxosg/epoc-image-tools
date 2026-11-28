@@ -1,0 +1,95 @@
+name: Build release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v7
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.12'
+
+      - name: Prepare Linux Python with Tk support
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-venv
+          python3 -m venv .venv
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        run: python -m pip install -r Tools/requirements.txt pyinstaller==6.22.3
+
+      - name: Build ROM Studio
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name "EPOC ROM Studio" --paths Tools Tools/psirom_gui.py
+
+      - name: Build MBM Studio
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name "EPOC MBM Studio" --paths Tools Tools/mbm_gui.py
+
+      - name: Package Windows downloads
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          Compress-Archive -Path "dist/EPOC ROM Studio", "dist/EPOC MBM Studio"
+          -DestinationPath "EPOC-Image-Tools-windows-x64.zip"
+
+      - name: Package Linux download
+        if: runner.os == 'Linux'
+        run: tar -czf EPOC-Image-Tools-linux-x64.tar.gz -C dist "EPOC ROM Studio" "EPOC MBM Studio"
+
+      - name: Package macOS download
+        if: runner.os == 'macOS'
+        run: |
+          ARCH="$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')"
+          ditto -c -k --sequesterRsrc --keepParent "dist/EPOC ROM Studio.app" "EPOC-ROM-Studio-macos-${ARCH}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "dist/EPOC MBM Studio.app" "EPOC-MBM-Studio-macos-${ARCH}.zip"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            EPOC-Image-Tools-windows-x64.zip
+            EPOC-Image-Tools-linux-x64.tar.gz
+            EPOC-ROM-Studio-macos-*.zip
+            EPOC-MBM-Studio-macos-*.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$TAG_NAME" == *-* ]]; then
+            gh release create "$TAG_NAME" release-assets/* --title "$TAG_NAME" --generate-notes --prerelease
+          else
+            gh release create "$TAG_NAME" release-assets/* --title "$TAG_NAME" --generate-notes
+          fi
