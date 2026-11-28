@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
+    if: (github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && (startsWith(inputs.release_tag, 'v') || (inputs.release_tag == '' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))))
     needs: build
     runs-on: ubuntu-24.04
     permissions:
